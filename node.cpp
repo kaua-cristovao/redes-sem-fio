@@ -37,35 +37,74 @@ void Node::consumeQueue(const Simulation &sim) {
         if (!ja_vizinho)
         {
             hop_1_control.estimativa[hop_1_control.qtd] = processedMessage.payload.helloPayload.origin;
-            hop_1_control.last_hello_time[hop_1_control.qtd] = 0;
+            hop_1_control.last_hello_time[processedMessage.payload.helloPayload.origin] = 0;
             hop_1_control.qtd++;
             std::cout << "No " << processedMessage.payload.helloPayload.origin << " adicionado a lista de vizinhos do no " << id << "\n";
         }
 
-        processedMessage.payload.helloPayload.vizinhos[processedMessage.payload.helloPayload.qtd_vizinhos] = processedMessage.payload.helloPayload.origin;
-        processedMessage.payload.helloPayload.qtd_vizinhos ++;
         for (size_t j = 0; j < processedMessage.payload.helloPayload.qtd_vizinhos; j++)
         {
-            if (processedMessage.payload.helloPayload.vizinhos[j] == id)
+            int twoHopId = processedMessage.payload.helloPayload.vizinhos[j];
+            if (twoHopId == id || twoHopId == processedMessage.payload.helloPayload.origin)
             {
                 continue; // Ignora a si mesmo
             }
-            bool ja_vizinho_2_hop = false;
-            for (size_t i = 0; i < hop_2_control.qtd; i++)
+
+            bool ja_vizinho_1_hop = false;
+            for (size_t i = 0; i < hop_1_control.qtd; i++)
             {
-                if (hop_2_control.estimativa[i] == processedMessage.payload.helloPayload.vizinhos[j])
+                if (hop_1_control.estimativa[i] == twoHopId)
                 {
-                    ja_vizinho_2_hop = true;
-                    hop_2_control.last_hello_time[hop_2_control.estimativa[i]] = 0;
+                    ja_vizinho_1_hop = true;
                     break;
                 }
             }
-            if (!ja_vizinho_2_hop)
+            if (ja_vizinho_1_hop)
             {
-                hop_2_control.estimativa[hop_2_control.qtd] = processedMessage.payload.helloPayload.vizinhos[j];
-                hop_2_control.last_hello_time[hop_2_control.qtd] = 0;
+                continue;
+            }
+
+            size_t hop2Index = hop_2_control.qtd;
+            for (size_t i = 0; i < hop_2_control.qtd; i++)
+            {
+                if (hop_2_control.estimativa[i].nodeId == twoHopId)
+                {
+                    hop2Index = i;
+                    break;
+                }
+            }
+
+            if (hop2Index == hop_2_control.qtd)
+            {
+                if (hop_2_control.qtd >= MAX_NODES)
+                {
+                    continue;
+                }
+                hop_2_control.estimativa[hop2Index].nodeId = twoHopId;
+                hop_2_control.estimativa[hop2Index].associationsCount = 0;
                 hop_2_control.qtd++;
-                std::cout << "No " << processedMessage.payload.helloPayload.vizinhos[j] << " adicionado a lista de vizinhos 2 hop do no " << id << "\n";
+                std::cout << "No " << twoHopId << " adicionado a lista de vizinhos 2 hop do no " << id << "\n";
+            }
+
+            Hop2Neighbor &hop2Neighbor = hop_2_control.estimativa[hop2Index];
+            bool associationFound = false;
+            for (size_t i = 0; i < hop2Neighbor.associationsCount; i++)
+            {
+                if (hop2Neighbor.associations[i].oneHopNeighbor == processedMessage.payload.helloPayload.origin)
+                {
+                    hop2Neighbor.associations[i].last_hello_time = 0;
+                    associationFound = true;
+                    break;
+                }
+            }
+            if (!associationFound)
+            {
+                if (hop2Neighbor.associationsCount < MAX_NODES)
+                {
+                    Hop2Association &association = hop2Neighbor.associations[hop2Neighbor.associationsCount++];
+                    association.oneHopNeighbor = processedMessage.payload.helloPayload.origin;
+                    association.last_hello_time = 0;
+                }
             }
         }
         
@@ -159,32 +198,84 @@ void Node::networkStep(double deltaTime, Simulation &sim) {
         hop_1_control.last_hello_time[hop_1_control.estimativa[i]] += deltaTime;
         if (hop_1_control.last_hello_time[hop_1_control.estimativa[i]] > 10.0) // Se não recebeu hello em 10 segundos
         {
-            std::cout << "No " << hop_1_control.estimativa[i] << " removido da lista de vizinhos do no " << id << " por inatividade.\n";
+            int removedNeighbor = hop_1_control.estimativa[i];
+            std::cout << "No " << removedNeighbor << " removido da lista de vizinhos do no " << id << " por inatividade.\n";
             // Remove o vizinho da lista
             for (size_t j = i; j < hop_1_control.qtd - 1; j++)
             {
                 hop_1_control.estimativa[j] = hop_1_control.estimativa[j + 1];
-                hop_1_control.last_hello_time[hop_1_control.estimativa[j]] = hop_1_control.last_hello_time[hop_1_control.estimativa[j + 1]];
             }
             hop_1_control.qtd--;
+
+            for (size_t hop2Index = 0; hop2Index < hop_2_control.qtd;)
+            {
+                Hop2Neighbor &hop2Neighbor = hop_2_control.estimativa[hop2Index];
+                for (size_t associationIndex = 0; associationIndex < hop2Neighbor.associationsCount;)
+                {
+                    if (hop2Neighbor.associations[associationIndex].oneHopNeighbor == removedNeighbor)
+                    {
+                        for (size_t k = associationIndex; k < hop2Neighbor.associationsCount - 1; k++)
+                        {
+                            hop2Neighbor.associations[k] = hop2Neighbor.associations[k + 1];
+                        }
+                        hop2Neighbor.associationsCount--;
+                    }
+                    else
+                    {
+                        associationIndex++;
+                    }
+                }
+
+                if (hop2Neighbor.associationsCount == 0)
+                {
+                    std::cout << "No " << hop2Neighbor.nodeId << " removido da lista de vizinhos 2 hop do no " << id << " por inatividade.\n";
+                    for (size_t k = hop2Index; k < hop_2_control.qtd - 1; k++)
+                    {
+                        hop_2_control.estimativa[k] = hop_2_control.estimativa[k + 1];
+                    }
+                    hop_2_control.qtd--;
+                }
+                else
+                {
+                    hop2Index++;
+                }
+            }
             i--; // Ajusta o índice apos a remoção
         }
     }
 
-    for (size_t i = 0; i < hop_2_control.qtd; i++)
+    for (size_t hop2Index = 0; hop2Index < hop_2_control.qtd;)
     {
-        hop_2_control.last_hello_time[hop_2_control.estimativa[i]] += deltaTime;
-        if (hop_2_control.last_hello_time[hop_2_control.estimativa[i]] > 10.0) // Se não recebeu hello em 10 segundos
+        Hop2Neighbor &hop2Neighbor = hop_2_control.estimativa[hop2Index];
+        for (size_t associationIndex = 0; associationIndex < hop2Neighbor.associationsCount;)
         {
-            std::cout << "No " << hop_2_control.estimativa[i] << " removido da lista de vizinhos 2 hop do no " << id << " por inatividade.\n";
-            // Remove o vizinho da lista
-            for (size_t j = i; j < hop_2_control.qtd - 1; j++)
+            hop2Neighbor.associations[associationIndex].last_hello_time += deltaTime;
+            if (hop2Neighbor.associations[associationIndex].last_hello_time > 10.0)
             {
-                hop_2_control.estimativa[j] = hop_2_control.estimativa[j + 1];
-                hop_2_control.last_hello_time[hop_2_control.estimativa[j]] = hop_2_control.last_hello_time[hop_2_control.estimativa[j + 1]];
+                for (size_t k = associationIndex; k < hop2Neighbor.associationsCount - 1; k++)
+                {
+                    hop2Neighbor.associations[k] = hop2Neighbor.associations[k + 1];
+                }
+                hop2Neighbor.associationsCount--;
+            }
+            else
+            {
+                associationIndex++;
+            }
+        }
+
+        if (hop2Neighbor.associationsCount == 0)
+        {
+            std::cout << "No " << hop2Neighbor.nodeId << " removido da lista de vizinhos 2 hop do no " << id << " por inatividade.\n";
+            for (size_t k = hop2Index; k < hop_2_control.qtd - 1; k++)
+            {
+                hop_2_control.estimativa[k] = hop_2_control.estimativa[k + 1];
             }
             hop_2_control.qtd--;
-            i--; // Ajusta o índice apos a remoção
+        }
+        else
+        {
+            hop2Index++;
         }
     }
 
@@ -230,7 +321,16 @@ void Node::networkStep(double deltaTime, Simulation &sim) {
         std::cout << "No " << id << " tem " << hop_2_control.qtd << " vizinhos 2 hop: ";
         for (size_t i = 0; i < hop_2_control.qtd; i++)
         {
-            std::cout << hop_2_control.estimativa[i] << " ";
+            std::cout << hop_2_control.estimativa[i].nodeId << " (via ";
+            for (size_t j = 0; j < hop_2_control.estimativa[i].associationsCount; j++)
+            {
+                std::cout << hop_2_control.estimativa[i].associations[j].oneHopNeighbor;
+                if (j + 1 < hop_2_control.estimativa[i].associationsCount)
+                {
+                    std::cout << ",";
+                }
+            }
+            std::cout << ") ";
         }
         std::cout << "\n";
         tempo_printar_vizinhos = 0;
@@ -246,8 +346,12 @@ void Node::mechanicalStep(double deltaTime) {
     {
         hop_1_control.last_hello_time[hop_1_control.estimativa[i]] += deltaTime;
     }
-    for (size_t i = 0; i < hop_2_control.qtd; i++)
+    for (size_t hop2Index = 0; hop2Index < hop_2_control.qtd; hop2Index++)
     {
-        hop_2_control.last_hello_time[hop_2_control.estimativa[i]] += deltaTime;
+        Hop2Neighbor &hop2Neighbor = hop_2_control.estimativa[hop2Index];
+        for (size_t associationIndex = 0; associationIndex < hop2Neighbor.associationsCount; associationIndex++)
+        {
+            hop2Neighbor.associations[associationIndex].last_hello_time += deltaTime;
+        }
     }
 }

@@ -2,7 +2,7 @@
 #define DEFINITIONS_H
 
 #define MAX_NODES 30
-#define MESSAGE_QUEUE_SIZE 5
+#define MESSAGE_QUEUE_SIZE 15
 #define MECHANICAL_STEP_INTERVAL 0.5 // Intervalo de tempo para o passo mecânico (em segundos)
 #define NETWORK_STEP_INTERVAL 0.001 // Intervalo de tempo para o passo de rede (em segundos)
 #define NETWORK_STEPS 20  
@@ -29,7 +29,7 @@ typedef union {
     struct {
         int origin;
         int vizinhos[MAX_NODES];
-        int qtd_vizinhos;
+        size_t qtd_vizinhos;
     } helloPayload;
     struct {
         int originator;
@@ -50,6 +50,22 @@ struct NodeControl{
     double last_hello_time[MAX_NODES];
 };
 
+struct Hop2Association {
+    int oneHopNeighbor;
+    double last_hello_time;
+};
+
+struct Hop2Neighbor {
+    int nodeId;
+    Hop2Association associations[MAX_NODES];
+    size_t associationsCount;
+};
+
+struct Hop2Control {
+    Hop2Neighbor estimativa[MAX_NODES];
+    size_t qtd;
+};
+
 class Simulation;
 
 class Node {
@@ -57,7 +73,7 @@ private:
     Message message_queue[MESSAGE_QUEUE_SIZE]; // Fila de mensagens que o nó recebeu e precisa processar
     double alcance; // Alcance circular do nó
     NodeControl hop_1_control;
-    NodeControl hop_2_control;
+    Hop2Control hop_2_control;
     double last_send_hello_time;
     int qtd_mensagens_na_fila;
     int id;
