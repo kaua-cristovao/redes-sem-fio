@@ -7,10 +7,9 @@ Node::Node(int id, Point position, Point velocity, double alcance) {
     this->position = position;
     this->velocity = velocity;
     this->alcance = alcance;
-    this->qtd_vizinhos = 0;
+    memset(&this->hop_1_control,0, sizeof(this->hop_1_control));
+    memset(&this->hop_2_control,0, sizeof(this->hop_2_control));
     this->qtd_mensagens_na_fila = 0;
-    memset(this->vizinhos_estimados, -1, sizeof(this->vizinhos_estimados));
-    memset(this->last_hello_time, 0, sizeof(this->last_hello_time));
     this->last_send_hello_time = 0;
 }
 
@@ -26,21 +25,48 @@ void Node::consumeQueue(const Simulation &sim) {
         qtd_mensagens_na_fila--;
         std::cout << "Mensagem HELLO consumida pelo no " << id << "\n";
         bool ja_vizinho = false;
-        for (size_t i = 0; i < qtd_vizinhos; i++)
+        for (size_t i = 0; i < hop_1_control.qtd; i++)
         {
-            if (vizinhos_estimados[i] == processedMessage.payload.helloPayload.origin)
+            if (hop_1_control.estimativa[i] == processedMessage.payload.helloPayload.origin)
             {
                 ja_vizinho = true;
-                last_hello_time[processedMessage.payload.helloPayload.origin] = 0;
+                hop_1_control.last_hello_time[hop_1_control.estimativa[i]] = 0;
                 break;
             }
         }
         if (!ja_vizinho)
         {
-            vizinhos_estimados[qtd_vizinhos] = processedMessage.payload.helloPayload.origin;
-            last_hello_time[qtd_vizinhos] = 0;
-            qtd_vizinhos++;
+            hop_1_control.estimativa[hop_1_control.qtd] = processedMessage.payload.helloPayload.origin;
+            hop_1_control.last_hello_time[hop_1_control.qtd] = 0;
+            hop_1_control.qtd++;
             std::cout << "No " << processedMessage.payload.helloPayload.origin << " adicionado a lista de vizinhos do no " << id << "\n";
+        }
+
+        processedMessage.payload.helloPayload.vizinhos[processedMessage.payload.helloPayload.qtd_vizinhos] = processedMessage.payload.helloPayload.origin;
+        processedMessage.payload.helloPayload.qtd_vizinhos ++;
+        for (size_t j = 0; j < processedMessage.payload.helloPayload.qtd_vizinhos; j++)
+        {
+            if (processedMessage.payload.helloPayload.vizinhos[j] == id)
+            {
+                continue; // Ignora a si mesmo
+            }
+            bool ja_vizinho_2_hop = false;
+            for (size_t i = 0; i < hop_2_control.qtd; i++)
+            {
+                if (hop_2_control.estimativa[i] == processedMessage.payload.helloPayload.vizinhos[j])
+                {
+                    ja_vizinho_2_hop = true;
+                    hop_2_control.last_hello_time[hop_2_control.estimativa[i]] = 0;
+                    break;
+                }
+            }
+            if (!ja_vizinho_2_hop)
+            {
+                hop_2_control.estimativa[hop_2_control.qtd] = processedMessage.payload.helloPayload.vizinhos[j];
+                hop_2_control.last_hello_time[hop_2_control.qtd] = 0;
+                hop_2_control.qtd++;
+                std::cout << "No " << processedMessage.payload.helloPayload.vizinhos[j] << " adicionado a lista de vizinhos 2 hop do no " << id << "\n";
+            }
         }
         
         return;
@@ -66,7 +92,12 @@ void Node::receiveMessage(Message message, Link &link, const Simulation &sim) {
     switch (message.type)
     {
     case HELLO_MESSAGE:{
-        std::cout << "Mensagem HELLO recebida do no " << message.payload.helloPayload.origin << "\n";
+        std::cout << "Mensagem HELLO recebida do no " << message.payload.helloPayload.origin << ", que tem como vizinhos os nos: ";
+        for (size_t i = 0; i < message.payload.helloPayload.qtd_vizinhos; i++)
+        {
+            std::cout << " " << message.payload.helloPayload.vizinhos[i];
+        }
+        std::cout << "\n";
         break;
     }
     case TC_MESSAGE:{
@@ -105,11 +136,11 @@ void Node::nosAoAlcance(Node **lista_retorno, size_t &tamanho_real, const Simula
     size_t tamanho_max = MAX_NODES;
     sim.getNodes(temp_lista, tamanho_max);
 
-    for (size_t i = 0; i < qtd_vizinhos && i < tamanho_max; i++)
+    for (size_t i = 0; i < hop_1_control.qtd && i < tamanho_max; i++)
     {
-        lista_retorno[i] = temp_lista[vizinhos_estimados[i]];
+        lista_retorno[i] = temp_lista[hop_1_control.estimativa[i]];
     }
-    tamanho_real = qtd_vizinhos;
+    tamanho_real = hop_1_control.qtd;
 }
 
 void Node::move(double deltaTime){
@@ -123,19 +154,36 @@ void Node::networkStep(double deltaTime, Simulation &sim) {
     consumeQueue(sim);
 
     // Atualizar eventos de rede, hello, envio de mensagens, etc
-    for (size_t i = 0; i < qtd_vizinhos; i++)
+    for (size_t i = 0; i < hop_1_control.qtd; i++)
     {
-        last_hello_time[vizinhos_estimados[i]] += deltaTime;
-        if (last_hello_time[vizinhos_estimados[i]] > 10.0) // Se não recebeu hello em 10 segundos
+        hop_1_control.last_hello_time[hop_1_control.estimativa[i]] += deltaTime;
+        if (hop_1_control.last_hello_time[hop_1_control.estimativa[i]] > 10.0) // Se não recebeu hello em 10 segundos
         {
-            std::cout << "No " << vizinhos_estimados[i] << " removido da lista de vizinhos do no " << id << " por inatividade.\n";
+            std::cout << "No " << hop_1_control.estimativa[i] << " removido da lista de vizinhos do no " << id << " por inatividade.\n";
             // Remove o vizinho da lista
-            for (size_t j = i; j < qtd_vizinhos - 1; j++)
+            for (size_t j = i; j < hop_1_control.qtd - 1; j++)
             {
-                vizinhos_estimados[j] = vizinhos_estimados[j + 1];
-                last_hello_time[vizinhos_estimados[j]] = last_hello_time[vizinhos_estimados[j + 1]];
+                hop_1_control.estimativa[j] = hop_1_control.estimativa[j + 1];
+                hop_1_control.last_hello_time[hop_1_control.estimativa[j]] = hop_1_control.last_hello_time[hop_1_control.estimativa[j + 1]];
             }
-            qtd_vizinhos--;
+            hop_1_control.qtd--;
+            i--; // Ajusta o índice apos a remoção
+        }
+    }
+
+    for (size_t i = 0; i < hop_2_control.qtd; i++)
+    {
+        hop_2_control.last_hello_time[hop_2_control.estimativa[i]] += deltaTime;
+        if (hop_2_control.last_hello_time[hop_2_control.estimativa[i]] > 10.0) // Se não recebeu hello em 10 segundos
+        {
+            std::cout << "No " << hop_2_control.estimativa[i] << " removido da lista de vizinhos 2 hop do no " << id << " por inatividade.\n";
+            // Remove o vizinho da lista
+            for (size_t j = i; j < hop_2_control.qtd - 1; j++)
+            {
+                hop_2_control.estimativa[j] = hop_2_control.estimativa[j + 1];
+                hop_2_control.last_hello_time[hop_2_control.estimativa[j]] = hop_2_control.last_hello_time[hop_2_control.estimativa[j + 1]];
+            }
+            hop_2_control.qtd--;
             i--; // Ajusta o índice apos a remoção
         }
     }
@@ -148,6 +196,15 @@ void Node::networkStep(double deltaTime, Simulation &sim) {
         helloMessage.type = HELLO_MESSAGE;
         helloMessage.payload.helloPayload.origin = id;
 
+        Node *vizinhos[MAX_NODES];
+        size_t vizinhos_count = 0;
+        this->nosAoAlcance(vizinhos, vizinhos_count, sim);
+        for (size_t i = 0; i < vizinhos_count; i++)
+        {
+            helloMessage.payload.helloPayload.vizinhos[i] = vizinhos[i]->id;
+        }
+        helloMessage.payload.helloPayload.qtd_vizinhos = vizinhos_count;
+        
         Node *broadcast_list[MAX_NODES];
         size_t broadcast_count = 0;
         this->nosRealmenteAoAlcance(broadcast_list, broadcast_count, sim);
@@ -164,10 +221,16 @@ void Node::networkStep(double deltaTime, Simulation &sim) {
     tempo_printar_vizinhos += deltaTime;
     if (tempo_printar_vizinhos > 1.0) // A cada 5 segundos
     {
-        std::cout << "No " << id << " tem " << qtd_vizinhos << " vizinhos: ";
-        for (size_t i = 0; i < qtd_vizinhos; i++)
+        std::cout << "No " << id << " tem " << hop_1_control.qtd << " vizinhos: ";
+        for (size_t i = 0; i < hop_1_control.qtd; i++)
         {
-            std::cout << vizinhos_estimados[i] << " ";
+            std::cout << hop_1_control.estimativa[i] << " ";
+        }
+        std::cout << "\n";
+        std::cout << "No " << id << " tem " << hop_2_control.qtd << " vizinhos 2 hop: ";
+        for (size_t i = 0; i < hop_2_control.qtd; i++)
+        {
+            std::cout << hop_2_control.estimativa[i] << " ";
         }
         std::cout << "\n";
         tempo_printar_vizinhos = 0;
@@ -179,8 +242,12 @@ void Node::mechanicalStep(double deltaTime) {
     move(deltaTime);
     tempo_printar_vizinhos += deltaTime;
     last_send_hello_time += deltaTime;
-    for (size_t i = 0; i < qtd_vizinhos; i++)
+    for (size_t i = 0; i < hop_1_control.qtd; i++)
     {
-        last_hello_time[vizinhos_estimados[i]] += deltaTime;
+        hop_1_control.last_hello_time[hop_1_control.estimativa[i]] += deltaTime;
+    }
+    for (size_t i = 0; i < hop_2_control.qtd; i++)
+    {
+        hop_2_control.last_hello_time[hop_2_control.estimativa[i]] += deltaTime;
     }
 }
