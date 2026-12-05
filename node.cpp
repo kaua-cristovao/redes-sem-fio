@@ -9,6 +9,8 @@ Node::Node(int id, Point position, Point velocity, double alcance) {
     this->alcance = alcance;
     memset(&this->hop_1_control,0, sizeof(this->hop_1_control));
     memset(&this->hop_2_control,0, sizeof(this->hop_2_control));
+    memset(&this->meus_mprs,0, sizeof(this->meus_mprs));
+    memset(&this->mpr_selectors,0, sizeof(this->mpr_selectors));
     this->qtd_mensagens_na_fila = 0;
     this->last_send_hello_time = 0;
 }
@@ -40,6 +42,23 @@ void Node::consumeQueue(const Simulation &sim) {
             hop_1_control.last_hello_time[processedMessage.payload.helloPayload.origin] = 0;
             hop_1_control.qtd++;
             std::cout << "No " << processedMessage.payload.helloPayload.origin << " adicionado a lista de vizinhos do no " << id << "\n";
+
+            for (size_t hop2Index = 0; hop2Index < hop_2_control.qtd;)
+            {
+                if (hop_2_control.estimativa[hop2Index].nodeId == processedMessage.payload.helloPayload.origin)
+                {
+                    std::cout << "No " << processedMessage.payload.helloPayload.origin << " removido da lista de vizinhos 2 hop do no " << id << " por ser vizinho 1 hop.\n";
+                    for (size_t k = hop2Index; k < hop_2_control.qtd - 1; k++)
+                    {
+                        hop_2_control.estimativa[k] = hop_2_control.estimativa[k + 1];
+                    }
+                    hop_2_control.qtd--;
+                }
+                else
+                {
+                    hop2Index++;
+                }
+            }
         }
 
         for (size_t j = 0; j < processedMessage.payload.helloPayload.qtd_vizinhos; j++)
@@ -105,6 +124,34 @@ void Node::consumeQueue(const Simulation &sim) {
                     association.oneHopNeighbor = processedMessage.payload.helloPayload.origin;
                     association.last_hello_time = 0;
                 }
+            }
+        }
+
+        // OLSR exige conjuntos disjuntos: remove qualquer nó de 2 hops
+        // que tenha sido promovido a vizinho de 1 hop.
+        for (size_t hop2Index = 0; hop2Index < hop_2_control.qtd;)
+        {
+            bool isOneHopNeighbor = false;
+            for (size_t i = 0; i < hop_1_control.qtd; i++)
+            {
+                if (hop_1_control.estimativa[i] == hop_2_control.estimativa[hop2Index].nodeId)
+                {
+                    isOneHopNeighbor = true;
+                    break;
+                }
+            }
+
+            if (isOneHopNeighbor)
+            {
+                for (size_t k = hop2Index; k < hop_2_control.qtd - 1; k++)
+                {
+                    hop_2_control.estimativa[k] = hop_2_control.estimativa[k + 1];
+                }
+                hop_2_control.qtd--;
+            }
+            else
+            {
+                hop2Index++;
             }
         }
         
@@ -279,6 +326,8 @@ void Node::networkStep(double deltaTime, Simulation &sim) {
         }
     }
 
+    escolherMPRs(sim);
+
     last_send_hello_time += deltaTime;
     if (last_send_hello_time > 3.0) // Envia hello a cada 3 segundos
     {
@@ -332,6 +381,11 @@ void Node::networkStep(double deltaTime, Simulation &sim) {
             }
             std::cout << ") ";
         }
+        std::cout << "\nNo " << id << " tem " << meus_mprs.qtd << " MPRs: ";
+        for (size_t i = 0; i < meus_mprs.qtd; i++)
+        {
+            std::cout << meus_mprs.estimativa[i] << " ";
+        }
         std::cout << "\n";
         tempo_printar_vizinhos = 0;
     }
@@ -353,5 +407,145 @@ void Node::mechanicalStep(double deltaTime) {
         {
             hop2Neighbor.associations[associationIndex].last_hello_time += deltaTime;
         }
+    }
+}
+
+void Node::escolherMPRs(const Simulation &sim) {
+    memset(&meus_mprs, 0, sizeof(meus_mprs));
+
+    bool covered[MAX_NODES] = {};
+    int selected[MAX_NODES] = {};
+    size_t selectedCount = 0;
+
+    // Escolher nós de 1 hop que são o único caminho para um nó N de 2 hops.
+    for (size_t i = 0; i < hop_2_control.qtd; i++)
+    {
+        Hop2Neighbor &hop2Neighbor = hop_2_control.estimativa[i];
+        if (hop2Neighbor.associationsCount != 1)
+        {
+            continue;
+        }
+
+        int candidateId = hop2Neighbor.associations[0].oneHopNeighbor;
+        covered[i] = true;
+
+        bool alreadySelected = false;
+        for (size_t j = 0; j < selectedCount; j++)
+        {
+            if (selected[j] == candidateId)
+            {
+                alreadySelected = true;
+                break;
+            }
+        }
+
+        if (!alreadySelected)
+        {
+            selected[selectedCount++] = candidateId;
+        }
+    }
+
+    // Regra 2: enquanto existirem nós de 2 hops descobertos, escolha o candidato
+    // que cobre mais deles. Empate: o primeiro processado
+    bool hasUncovered = true;
+    while (hasUncovered)
+    {
+        // Checar se selecionamos todos os nós de 2 hops
+        hasUncovered = false;
+        for (size_t i = 0; i < hop_2_control.qtd; i++)
+        {
+            if (!covered[i])
+            {
+                hasUncovered = true;
+                break;
+            }
+        }
+        if (!hasUncovered)
+        {
+            break;
+        }
+
+        int bestCandidate = -1;
+        size_t bestCoverage = 0;
+
+        for (size_t i = 0; i < hop_1_control.qtd; i++)
+        {
+            int candidateId = hop_1_control.estimativa[i];
+
+            bool alreadySelected = false;
+            for (size_t j = 0; j < selectedCount; j++)
+            {
+                if (selected[j] == candidateId)
+                {
+                    alreadySelected = true;
+                    break;
+                }
+            }
+            if (alreadySelected)
+            {
+                continue;
+            }
+
+            size_t coverage = 0;
+            for (size_t j = 0; j < hop_2_control.qtd; j++)
+            {
+                if (covered[j])
+                {
+                    continue;
+                }
+
+                Hop2Neighbor &hop2Neighbor = hop_2_control.estimativa[j];
+                for (size_t k = 0; k < hop2Neighbor.associationsCount; k++)
+                {
+                    if (hop2Neighbor.associations[k].oneHopNeighbor == candidateId)
+                    {
+                        coverage++;
+                        break;
+                    }
+                }
+            }
+
+            if (coverage == 0)
+            {
+                continue;
+            }
+
+        
+            if (coverage > bestCoverage)
+            {
+                bestCandidate = candidateId;
+                bestCoverage = coverage;
+            }
+        }
+
+        if (bestCandidate < 0)
+        {
+            break;
+        }
+
+        selected[selectedCount++] = bestCandidate;
+        for (size_t i = 0; i < hop_2_control.qtd; i++)
+        {
+            if (covered[i])
+            {
+                continue;
+            }
+
+            Hop2Neighbor &hop2Neighbor = hop_2_control.estimativa[i];
+            for (size_t j = 0; j < hop2Neighbor.associationsCount; j++)
+            {
+                if (hop2Neighbor.associations[j].oneHopNeighbor == bestCandidate)
+                {
+                    covered[i] = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    meus_mprs.qtd = static_cast<int>(selectedCount);
+    for (size_t i = 0; i < selectedCount; i++)
+    {
+        meus_mprs.estimativa[i] = selected[i];
     }
 }

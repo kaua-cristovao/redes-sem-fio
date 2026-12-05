@@ -74,6 +74,8 @@ private:
     double alcance; // Alcance circular do nó
     NodeControl hop_1_control;
     Hop2Control hop_2_control;
+    NodeControl meus_mprs;
+    NodeControl mpr_selectors;
     double last_send_hello_time;
     int qtd_mensagens_na_fila;
     int id;
@@ -92,6 +94,7 @@ public:
     void move(double deltaTime); // Atualiza a posição do nó com base na velocidade e no tempo delta
     void networkStep(double deltaTime, Simulation &sim); // Atualizar eventos de rede, hello, envio de mensagens, etc
     void mechanicalStep(double deltaTime); // Atualizar a posição dos nós
+    void escolherMPRs(const Simulation &sim);
 };
 
 class Simulation {
