@@ -13,10 +13,10 @@ void setLink(Node &node1, Node &node2, Link &link) {
     {
         link.packetLoss = 0.0;
         link.bandwidth = node2.getId() + node1.getId() + 1;
-        if (node1.getId() == 9 || node2.getId() == 9)
-        {
-            link.bandwidth = 3;
-        }
+        // if (node1.getId() == 9 || node2.getId() == 9)
+        // {
+        //     link.bandwidth = 3;
+        // }
     }
     else
     {

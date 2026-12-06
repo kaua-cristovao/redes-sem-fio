@@ -6,6 +6,7 @@
 #define MECHANICAL_STEP_INTERVAL 0.5 // Intervalo de tempo para o passo mecânico (em segundos)
 #define NETWORK_STEP_INTERVAL 0.001 // Intervalo de tempo para o passo de rede (em segundos)
 #define NETWORK_STEPS 20  
+#define MAX_EVAL_ALTERNATIVES 5
 
 struct Link {
     int origin;
@@ -120,6 +121,8 @@ private:
     Point velocity;
     // double tempo_printar_vizinhos = 0;
     double internalTimer;
+    void gerarTabelaLinks(Link ***links, size_t &tamanho_real, const Simulation &sim);
+    void gerarAlternativas(int nodeId, Link ***links, size_t &tamanho_real, RouteEntry **routes, size_t &tamanho_real_routes, const Simulation &sim);
 public:
     int getId() const { return id; }
     Point getPosition() const { return position; }
@@ -137,6 +140,7 @@ public:
     void gerarTCMessage(Message &m, const Simulation & sim);
     void printNodeData(const Simulation & sim);
     void gerarTabelaRoteamento(const Simulation &sim);
+    Link getLink(const int id1, const int id2);
 };
 
 class Simulation {

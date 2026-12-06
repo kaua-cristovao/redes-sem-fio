@@ -1,5 +1,7 @@
 #include "definitions.h"
 #include "random"
+#include <algorithm>
+#include <cstring>
 #include <iostream>
 #include <cmath>
 Node::Node(int id, Point position, Point velocity, double alcance) {
@@ -534,175 +536,207 @@ bool ehMelhor(double q1, double q2){
     return q1 > q2;
 }
 
-double piorQualidade(){return 0;}
+void Node::gerarTabelaLinks(Link ***links, size_t &tamanho_real, const Simulation &sim)
+{
+    Node *nodes[MAX_NODES];
+    tamanho_real = MAX_NODES;
+    sim.getNodes(nodes, tamanho_real);
+
+    for (size_t origin = 0; origin < MAX_NODES; origin++)
+    {
+        for (size_t destination = 0; destination < MAX_NODES; destination++)
+        {
+            links[origin][destination] = nullptr;
+        }
+    }
+
+    Link *simulationLinks[MAX_NODES * MAX_NODES];
+    size_t simulationLinkCount = MAX_NODES * MAX_NODES;
+    sim.getLinks(simulationLinks, simulationLinkCount);
+
+    for (size_t i = 0; i < hop_1_control.qtd && i < MAX_NODES; i++)
+    {
+        const int neighbor = hop_1_control.estimativa[i].origin;
+        if (neighbor == id)
+        {
+            continue;
+        }
+
+        for (size_t j = 0; j < simulationLinkCount; j++)
+        {
+            if (simulationLinks[j]->origin == id &&
+                simulationLinks[j]->destination == neighbor &&
+                simulationLinks[j]->bandwidth > 0)
+            {
+                links[id][neighbor] = simulationLinks[j];
+                break;
+            }
+        }
+    }
+
+    for (size_t i = 0; i < hop_2_control.qtd && i < MAX_NODES; i++)
+    {
+        Hop2Neighbor &neighbor = hop_2_control.estimativa[i];
+        for (size_t j = 0; j < neighbor.associationsCount && j < MAX_NODES; j++)
+        {
+            const Link &link = neighbor.associations[j].oneHopNeighbor;
+            if (link.origin >= 0 && link.destination >= 0 &&
+                static_cast<size_t>(link.origin) < tamanho_real &&
+                static_cast<size_t>(link.destination) < tamanho_real &&
+                link.bandwidth > 0 &&
+                links[link.origin][link.destination] == nullptr)
+            {
+                links[link.origin][link.destination] =
+                    &neighbor.associations[j].oneHopNeighbor;
+            }
+        }
+    }
+
+    for (size_t i = 0; i < topologyCount && i < MAX_NODES; i++)
+    {
+        TopologyEntry &entry = topology[i];
+        if (entry.originator < 0 ||
+            static_cast<size_t>(entry.originator) >= tamanho_real)
+        {
+            continue;
+        }
+
+        for (size_t j = 0; j < entry.advertisedNeighborsCount && j < MAX_NODES; j++)
+        {
+            const int destination = entry.advertisedNeighbors[j];
+            const Link &link = entry.links[j];
+            if (destination >= 0 &&
+                static_cast<size_t>(destination) < tamanho_real &&
+                link.bandwidth > 0 &&
+                links[entry.originator][destination] == nullptr)
+            {
+                links[entry.originator][destination] = &entry.links[j];
+            }
+        }
+    }
+}
+
+void Node::gerarAlternativas(
+    int nodeId,
+    Link ***links,
+    size_t &tamanho_real,
+    RouteEntry **routes,
+    size_t &tamanho_real_routes,
+    const Simulation &sim)
+{
+    (void)sim;
+    tamanho_real_routes = 0;
+    *routes = new RouteEntry[MAX_EVAL_ALTERNATIVES];
+
+    if (nodeId < 0 || static_cast<size_t>(nodeId) >= tamanho_real ||
+        nodeId == id || id < 0 || static_cast<size_t>(id) >= tamanho_real)
+    {
+        return;
+    }
+
+    int path[MAX_NODES];
+    bool visited[MAX_NODES] = {};
+    size_t nextCandidate[MAX_NODES] = {};
+    int depth = 0;
+    path[0] = id;
+    visited[id] = true;
+
+    while (depth >= 0 && tamanho_real_routes < MAX_EVAL_ALTERNATIVES)
+    {
+        if (nextCandidate[depth] >= tamanho_real)
+        {
+            if (depth == 0)
+            {
+                break;
+            }
+            visited[path[depth]] = false;
+            depth--;
+            continue;
+        }
+
+        const size_t next = nextCandidate[depth]++;
+        if (visited[next] || links[path[depth]][next] == nullptr)
+        {
+            continue;
+        }
+
+        path[depth + 1] = static_cast<int>(next);
+        if (static_cast<int>(next) == nodeId)
+        {
+            double quality = getQuality(*links[path[0]][path[1]]);
+            for (int hop = 1; hop <= depth; hop++)
+            {
+                quality = calcQuality(
+                    quality,
+                    getQuality(*links[path[hop]][path[hop + 1]]));
+            }
+
+            RouteEntry &route = (*routes)[tamanho_real_routes++];
+            route.destination = nodeId;
+            route.nextHop = path[1];
+            route.hopCount = depth + 1;
+            route.qualidade = quality;
+            continue;
+        }
+
+        if (depth + 1 < static_cast<int>(tamanho_real) - 1)
+        {
+            visited[next] = true;
+            depth++;
+            nextCandidate[depth] = 0;
+        }
+    }
+}
 
 void Node::gerarTabelaRoteamento(const Simulation &sim)
 {
     memset(&routingTable,0,sizeof(routingTable));
 
-    int pulos = 1;
-    bool adicao = false;
-    do
+    Link *linkRows[MAX_NODES][MAX_NODES] = {};
+    Link **linkTable[MAX_NODES];
+    for (size_t i = 0; i < MAX_NODES; i++)
     {
-        adicao = false;
-        if (pulos == 1)
-        {
-            for (size_t i = 0; i < hop_1_control.qtd; i++)
-            {
-                bool routeExists = false;
-                for (size_t j = 0; j < routingTable.routeCount; j++)
-                {
-                    if (routingTable.routes[j].destination == hop_1_control.estimativa[i].origin)
-                    {
-                        routeExists = true;
-                        break;
-                    }
-                }
-                if (routeExists || routingTable.routeCount >= MAX_NODES)
-                {
-                    continue;
-                }
+        linkTable[i] = linkRows[i];
+    }
 
-                routingTable.routes[routingTable.routeCount].destination = hop_1_control.estimativa[i].origin;
-                routingTable.routes[routingTable.routeCount].nextHop = hop_1_control.estimativa[i].origin;
-                routingTable.routes[routingTable.routeCount].hopCount = 1;
-                routingTable.routes[routingTable.routeCount].qualidade =
-                    getQuality(sim.getLink(id, hop_1_control.estimativa[i].origin));
-                routingTable.routeCount++;
-                adicao = true;
-            }
+    Link ***links = linkTable;
+    size_t nodeCount = 0;
+    gerarTabelaLinks(links, nodeCount, sim);
+
+    for (size_t destination = 0; destination < nodeCount; destination++)
+    {
+        if (destination == static_cast<size_t>(id) ||
+            routingTable.routeCount >= MAX_NODES)
+        {
+            continue;
         }
-        else if (pulos == 2)
+
+        RouteEntry *alternatives = nullptr;
+        size_t alternativesCount = 0;
+        gerarAlternativas(
+            static_cast<int>(destination),
+            links,
+            nodeCount,
+            &alternatives,
+            alternativesCount,
+            sim);
+
+        if (alternativesCount > 0)
         {
-            for (size_t i = 0; i < hop_2_control.qtd; i++)
+            size_t best = 0;
+            for (size_t i = 1; i < alternativesCount; i++)
             {
-                if (hop_2_control.estimativa[i].associationsCount > 0)
+                if (ehMelhor(alternatives[i].qualidade, alternatives[best].qualidade) ||
+                    (alternatives[i].qualidade == alternatives[best].qualidade &&
+                     alternatives[i].hopCount < alternatives[best].hopCount))
                 {
-                    bool routeExists = false;
-                    for (size_t k = 0; k < routingTable.routeCount; k++)
-                    {
-                        if (routingTable.routes[k].destination == hop_2_control.estimativa[i].nodeId)
-                        {
-                            routeExists = true;
-                            break;
-                        }
-                    }
-                    if (routeExists || routingTable.routeCount >= MAX_NODES)
-                    {
-                        continue;
-                    }
-
-                    double best_quality = piorQualidade();
-                    size_t idx = 0;
-                    bool foundRoute = false;
-                    for (size_t j = 0; j < hop_2_control.estimativa[i].associationsCount; j++)
-                    {
-                        Link link1 = hop_2_control.estimativa[i].associations[j].oneHopNeighbor;
-                        size_t k = 0;
-                        for (; k < hop_1_control.qtd; k++)
-                        {
-                            if (hop_1_control.estimativa[k].origin == link1.origin)
-                            {
-                                break;
-                            }
-                        }
-                        if (k == hop_1_control.qtd)
-                        {
-                            continue;
-                        }
-
-                        Link firstHopLink = sim.getLink(id, hop_1_control.estimativa[k].origin);
-                        double quality = calcQuality(link1, firstHopLink);
-                        if (ehMelhor(quality, best_quality))
-                        {
-                            best_quality = quality;
-                            idx = j;
-                            foundRoute = true;
-                        }
-                    }
-                    if (!foundRoute)
-                    {
-                        continue;
-                    }
-
-                    routingTable.routes[routingTable.routeCount].destination = hop_2_control.estimativa[i].nodeId;
-                    routingTable.routes[routingTable.routeCount].nextHop =
-                        hop_2_control.estimativa[i].associations[idx].oneHopNeighbor.origin;
-                    routingTable.routes[routingTable.routeCount].hopCount = 2;
-                    routingTable.routes[routingTable.routeCount].qualidade = best_quality;
-                    routingTable.routeCount++;
-                    adicao = true;
+                    best = i;
                 }
             }
+            routingTable.routes[routingTable.routeCount++] = alternatives[best];
         }
-        else
-        {
-            // std::cout << " calculo do roteamento do no " << id << "\n";
-            for (size_t i = 0; i < topologyCount; i++)
-            {
-                int originator = topology[i].originator;
-                for (size_t j = 0; j < topology[i].advertisedNeighborsCount; j++)
-                {
-                    int neighborId = topology[i].advertisedNeighbors[j];
-                    double qualidade = getQuality(topology[i].links[j]);
-                    if (neighborId == id || routingTable.routeCount >= MAX_NODES)
-                    {
-                        continue;
-                    }
-                    
-                    bool tenho_rota_origem = false;
-                    double best_quality = piorQualidade();
-                    size_t k_rota_origem = 0;
-                    for (size_t k = 0; k < routingTable.routeCount; k++)
-                    {
-                        if (routingTable.routes[k].destination == originator && routingTable.routes[k].hopCount == pulos - 1)
-                        {
-                            double candidateQuality = calcQuality(routingTable.routes[k].qualidade, qualidade);
-                            if (ehMelhor(candidateQuality, best_quality))
-                            {
-                                best_quality = candidateQuality;
-                                k_rota_origem = k;
-                                tenho_rota_origem = true;
-                            }
-                        }
-                    }
-                    if (tenho_rota_origem)
-                    {
-                        size_t destinationRoute = routingTable.routeCount;
-                        for (size_t k = 0; k < routingTable.routeCount; k++)
-                        {
-                            if (routingTable.routes[k].destination == neighborId)
-                            {
-                                destinationRoute = k;
-                                break;
-                            }
-                        }
-
-                        if (destinationRoute == routingTable.routeCount)
-                        {
-                            routingTable.routes[destinationRoute].destination = neighborId;
-                            routingTable.routes[destinationRoute].nextHop =
-                                routingTable.routes[k_rota_origem].nextHop;
-                            routingTable.routes[destinationRoute].hopCount = pulos;
-                            routingTable.routes[destinationRoute].qualidade = best_quality;
-                            routingTable.routeCount++;
-                            adicao = true;
-                        }
-                        else if (routingTable.routes[destinationRoute].hopCount == pulos &&
-                                 ehMelhor(best_quality, routingTable.routes[destinationRoute].qualidade))
-                        {
-                            routingTable.routes[destinationRoute].nextHop =
-                                routingTable.routes[k_rota_origem].nextHop;
-                            routingTable.routes[destinationRoute].qualidade = best_quality;
-                            adicao = true;
-                        }
-                    }
-                }
-            }
-        }
-        pulos++;
-    } while (adicao);
-    
+        delete[] alternatives;
+    }
 }
 
 void Node::printNodeData(const Simulation & sim){
