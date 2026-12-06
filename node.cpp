@@ -13,6 +13,7 @@ Node::Node(int id, Point position, Point velocity, double alcance) {
     memset(&this->mpr_selectors,0, sizeof(this->mpr_selectors));
     this->qtd_mensagens_na_fila = 0;
     this->last_send_hello_time = 0;
+    this->internalTimer = 0;
 }
 
 void Node::consumeQueue(const Simulation &sim) {
@@ -21,11 +22,28 @@ void Node::consumeQueue(const Simulation &sim) {
     {
         return; // Fila vazia, nada a consumir
     }
-    Message processedMessage = message_queue[qtd_mensagens_na_fila - 1]; // Pega a última mensagem da fila
+    int index = qtd_mensagens_na_fila;
+    bool msg_valida = false;
+    while (index > 0)
+    {
+        if (message_queue[index - 1].sendTime < internalTimer)
+        {
+            msg_valida = true;
+            break;
+        }
+        index++;
+    }
+    if (!msg_valida)
+    {
+        return;
+    }
+    
+    
+    Message processedMessage = message_queue[index - 1];
     if (processedMessage.type == HELLO_MESSAGE)
     {
         qtd_mensagens_na_fila--;
-        std::cout << "Mensagem HELLO consumida pelo no " << id << "\n";
+        std::cout << "Mensagem HELLO consumida pelo no " << id << " vinda do no " << processedMessage.payload.helloPayload.origin <<"\n" ;
         bool ja_vizinho = false;
         for (size_t i = 0; i < hop_1_control.qtd; i++)
         {
@@ -33,9 +51,11 @@ void Node::consumeQueue(const Simulation &sim) {
             {
                 ja_vizinho = true;
                 hop_1_control.last_hello_time[hop_1_control.estimativa[i]] = 0;
+                std::cout << "no " << processedMessage.payload.helloPayload.origin <<" esta na posicao" << i << "da lista de vizinhos 1 hop\n" ;
                 break;
             }
         }
+        atualizarListaMeusMPRs(processedMessage.payload.helloPayload, sim);
         if (!ja_vizinho)
         {
             hop_1_control.estimativa[hop_1_control.qtd] = processedMessage.payload.helloPayload.origin;
@@ -63,7 +83,7 @@ void Node::consumeQueue(const Simulation &sim) {
 
         for (size_t j = 0; j < processedMessage.payload.helloPayload.qtd_vizinhos; j++)
         {
-            int twoHopId = processedMessage.payload.helloPayload.vizinhos[j];
+            int twoHopId = processedMessage.payload.helloPayload.vizinhos[j].id;
             if (twoHopId == id || twoHopId == processedMessage.payload.helloPayload.origin)
             {
                 continue; // Ignora a si mesmo
@@ -181,7 +201,7 @@ void Node::receiveMessage(Message message, Link &link, const Simulation &sim) {
         std::cout << "Mensagem HELLO recebida do no " << message.payload.helloPayload.origin << ", que tem como vizinhos os nos: ";
         for (size_t i = 0; i < message.payload.helloPayload.qtd_vizinhos; i++)
         {
-            std::cout << " " << message.payload.helloPayload.vizinhos[i];
+            std::cout << " " << message.payload.helloPayload.vizinhos[i].id;
         }
         std::cout << "\n";
         break;
@@ -335,13 +355,14 @@ void Node::networkStep(double deltaTime, Simulation &sim) {
         Message helloMessage;
         helloMessage.type = HELLO_MESSAGE;
         helloMessage.payload.helloPayload.origin = id;
+        helloMessage.sendTime = internalTimer;
 
         Node *vizinhos[MAX_NODES];
         size_t vizinhos_count = 0;
         this->nosAoAlcance(vizinhos, vizinhos_count, sim);
         for (size_t i = 0; i < vizinhos_count; i++)
         {
-            helloMessage.payload.helloPayload.vizinhos[i] = vizinhos[i]->id;
+            helloMessage.payload.helloPayload.vizinhos[i].id = vizinhos[i]->id;
         }
         helloMessage.payload.helloPayload.qtd_vizinhos = vizinhos_count;
         
@@ -386,9 +407,15 @@ void Node::networkStep(double deltaTime, Simulation &sim) {
         {
             std::cout << meus_mprs.estimativa[i] << " ";
         }
+        std::cout << "\nNo " << id << " foi escolhido como MPR por " << mpr_selectors.qtd << " nos: ";
+        for (size_t i = 0; i < mpr_selectors.qtd; i++)
+        {
+            std::cout << mpr_selectors.estimativa[i] << " ";
+        }
         std::cout << "\n";
         tempo_printar_vizinhos = 0;
     }
+    internalTimer +=deltaTime;
 }
 
 void Node::mechanicalStep(double deltaTime) {
@@ -396,6 +423,7 @@ void Node::mechanicalStep(double deltaTime) {
     move(deltaTime);
     tempo_printar_vizinhos += deltaTime;
     last_send_hello_time += deltaTime;
+    internalTimer +=deltaTime;
     for (size_t i = 0; i < hop_1_control.qtd; i++)
     {
         hop_1_control.last_hello_time[hop_1_control.estimativa[i]] += deltaTime;
@@ -548,4 +576,65 @@ void Node::escolherMPRs(const Simulation &sim) {
     {
         meus_mprs.estimativa[i] = selected[i];
     }
+}
+
+void Node::atualizarListaMeusMPRs(const HelloPayload &hello , const Simulation &sim){
+    bool me_achei_nos_vizinhos = false;
+    bool achei_ele_no_mpr = false;
+    bool sou_mpr_dele = false;
+
+    size_t meu_index = 0;
+    size_t index_dele = 0;
+    for (size_t i = 0; i < hello.qtd_vizinhos; i++)
+    {
+        Vizinho viz = hello.vizinhos[i];
+        if (viz.id == id)
+        {
+            me_achei_nos_vizinhos = true;
+            sou_mpr_dele = viz.eh_mpr;
+            meu_index = i;
+            break;
+        }
+    }
+
+    for (size_t i = 0; i < mpr_selectors.qtd; i++)
+    {
+        if (mpr_selectors.estimativa[i] == hello.origin)
+        {
+            achei_ele_no_mpr = true;
+            index_dele = i;
+            break;
+        }
+    }
+
+    // if (me_achei_nos_vizinhos && achei_ele_no_mpr && sou_mpr_dele){
+    //     // Nada a fazer
+    // }
+    // else 
+    if (achei_ele_no_mpr && ((me_achei_nos_vizinhos && !sou_mpr_dele) || !me_achei_nos_vizinhos)){
+        // Não sou mais mpr dele
+        for (size_t i = 0; i < mpr_selectors.qtd; i++)
+        {
+            if (mpr_selectors.estimativa[i] == hello.origin) // Se não recebeu hello em 10 segundos
+            {
+                std::cout << "No " << mpr_selectors.estimativa[i] << " removido da lista de mpr selectors do no " << id << ".\n";
+                // Remove o vizinho da lista
+                for (size_t j = i; j < mpr_selectors.qtd - 1; j++)
+                {
+                    mpr_selectors.estimativa[j] = mpr_selectors.estimativa[j + 1];
+                }
+                mpr_selectors.qtd--;
+                break;
+            }
+        }
+    }
+    else if (me_achei_nos_vizinhos && !achei_ele_no_mpr && sou_mpr_dele){
+        // Virei mpr dele
+        mpr_selectors.estimativa[mpr_selectors.qtd] = hello.origin;
+        mpr_selectors.qtd++;
+    }
+    // else if (me_achei_nos_vizinhos && !achei_ele_no_mpr && !sou_mpr_dele){
+    //     // Nada a fazer
+    // }
+    
 }

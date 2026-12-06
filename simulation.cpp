@@ -80,6 +80,8 @@ void Simulation::run(double duration){
             duration -= step_duration;
         }
         std::this_thread::sleep_for(std::chrono::seconds(1)); // Pequena pausa para evitar uso excessivo da CPU
+        std::cout << "Pressione ENTER para continuar...";
+        std::cin.get();
     }
 }
 // void Simulation::getSimulationSeed(int &seed) const;

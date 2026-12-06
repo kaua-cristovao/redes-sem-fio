@@ -25,12 +25,19 @@ enum MessageTypes {
     TC_MESSAGE = 2,
 };
 
+struct Vizinho{
+    int id;
+    bool eh_mpr;
+};
+
+typedef struct {
+    int origin;
+    Vizinho vizinhos[MAX_NODES];
+    size_t qtd_vizinhos;
+} HelloPayload;
+
 typedef union {
-    struct {
-        int origin;
-        int vizinhos[MAX_NODES];
-        size_t qtd_vizinhos;
-    } helloPayload;
+    HelloPayload helloPayload;
     struct {
         int originator;
         int source;
@@ -41,7 +48,8 @@ typedef union {
 
 struct Message {
     MessageTypes type;
-    MessagePayload payload;    
+    MessagePayload payload;   
+    double sendTime; 
 };
 
 struct NodeControl{
@@ -82,6 +90,7 @@ private:
     Point position;
     Point velocity;
     double tempo_printar_vizinhos = 0;
+    double internalTimer;
 public:
     int getId() const { return id; }
     Point getPosition() const { return position; }
@@ -95,6 +104,7 @@ public:
     void networkStep(double deltaTime, Simulation &sim); // Atualizar eventos de rede, hello, envio de mensagens, etc
     void mechanicalStep(double deltaTime); // Atualizar a posição dos nós
     void escolherMPRs(const Simulation &sim);
+    void atualizarListaMeusMPRs(const HelloPayload &payload, const Simulation & sim);
 };
 
 class Simulation {
