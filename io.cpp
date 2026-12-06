@@ -5,9 +5,10 @@
 
 void loadNodeFile(const char* filename, Node *node_list, int &soft_max_nodes){
     // Por enquanto a geração é aleatória, mas futuramente será possível carregar de um arquivo
+    int tamanho = 100;
     for (int i = 0; i < soft_max_nodes; i++) {
         // node_list[i] = Node(i, {static_cast<double>(std::rand() % 100), static_cast<double>(std::rand() % 100)}, {static_cast<double>(std::rand() % 10 - 5), static_cast<double>(std::rand() % 10 - 5)}, 50.0);
-        node_list[i] = Node(i, {static_cast<double>(std::rand() % 100), static_cast<double>(std::rand() % 100)}, {0, 0}, 50.0);
+        node_list[i] = Node(i, {static_cast<double>(std::rand() % tamanho), static_cast<double>(std::rand() % tamanho)}, {0, 0}, 50.0);
     } 
 
     // std::ifstream input(node_position_file);

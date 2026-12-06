@@ -11,8 +11,14 @@ Node::Node(int id, Point position, Point velocity, double alcance) {
     memset(&this->hop_2_control,0, sizeof(this->hop_2_control));
     memset(&this->meus_mprs,0, sizeof(this->meus_mprs));
     memset(&this->mpr_selectors,0, sizeof(this->mpr_selectors));
+    memset(&this->topology,0, sizeof(this->topology));
+    memset(&this->lastTcDedup,0, sizeof(this->lastTcDedup));
+    memset(&this->hasTcDedup,0, sizeof(this->hasTcDedup));
+    this->topologyCount = 0;
     this->qtd_mensagens_na_fila = 0;
     this->last_send_hello_time = 0;
+    this->last_send_tc_time = 0;
+    this->tc_sequence = 0;
     this->internalTimer = 0;
 }
 
@@ -22,11 +28,12 @@ void Node::consumeQueue(const Simulation &sim) {
     {
         return; // Fila vazia, nada a consumir
     }
-    int index = qtd_mensagens_na_fila;
+    int index = 0;
     bool msg_valida = false;
-    while (index > 0)
+
+    while (index < qtd_mensagens_na_fila)
     {
-        if (message_queue[index - 1].sendTime < internalTimer)
+        if (message_queue[index].sendTime < internalTimer)
         {
             msg_valida = true;
             break;
@@ -39,10 +46,15 @@ void Node::consumeQueue(const Simulation &sim) {
     }
     
     
-    Message processedMessage = message_queue[index - 1];
+    Message processedMessage = message_queue[index];
+    for (int i = index; i < qtd_mensagens_na_fila - 1; i++)
+    {
+        message_queue[i] = message_queue[i + 1];
+    }
+    qtd_mensagens_na_fila--;
+
     if (processedMessage.type == HELLO_MESSAGE)
     {
-        qtd_mensagens_na_fila--;
         std::cout << "Mensagem HELLO consumida pelo no " << id << " vinda do no " << processedMessage.payload.helloPayload.origin <<"\n" ;
         bool ja_vizinho = false;
         for (size_t i = 0; i < hop_1_control.qtd; i++)
@@ -176,6 +188,95 @@ void Node::consumeQueue(const Simulation &sim) {
         }
         
         return;
+    }
+    else if (processedMessage.type == TC_MESSAGE)
+    {
+        const int originator = processedMessage.payload.tcPayload.originator;
+        const int source = processedMessage.payload.tcPayload.source;
+        const size_t advertisedCount =
+            processedMessage.payload.tcPayload.advertisedNeighborsCount;
+
+        if (originator < 0 || originator >= MAX_NODES)
+        {
+            std::cerr << "Mensagem TC invalida recebida pelo no " << id << ".\n";
+            return;
+        }
+
+        if (hasTcDedup[originator] &&
+            lastTcDedup[originator] == processedMessage.dedup_id)
+        {
+            std::cout << "Mensagem TC duplicada do originador " << originator
+                      << " descartada pelo no " << id << "\n";
+            return;
+        }
+        lastTcDedup[originator] = processedMessage.dedup_id;
+        hasTcDedup[originator] = true;
+
+        size_t topologyIndex = topologyCount;
+        for (size_t i = 0; i < topologyCount; i++)
+        {
+            if (topology[i].originator == originator)
+            {
+                topologyIndex = i;
+                break;
+            }
+        }
+
+        if (topologyIndex == topologyCount)
+        {
+            if (topologyCount >= MAX_NODES)
+            {
+                std::cerr << "Base de topologia cheia no no " << id << ".\n";
+                return;
+            }
+            topology[topologyIndex].originator = originator;
+            topologyCount++;
+        }
+
+        topology[topologyIndex].advertisedNeighborsCount =
+            advertisedCount > MAX_NODES ? MAX_NODES : advertisedCount;
+        for (size_t i = 0; i < topology[topologyIndex].advertisedNeighborsCount; i++)
+        {
+            topology[topologyIndex].advertisedNeighbors[i] =
+                processedMessage.payload.tcPayload.advertisedNeighbors[i];
+        }
+
+        std::cout << "No " << id << " armazenou a TC do originador " << originator
+                  << ", anunciando os MPR selectors: ";
+        for (size_t i = 0; i < topology[topologyIndex].advertisedNeighborsCount; i++)
+        {
+            std::cout << topology[topologyIndex].advertisedNeighbors[i] << " ";
+        }
+        std::cout << "\n";
+
+        bool selectedAsMprBySource = false;
+        for (size_t i = 0; i < mpr_selectors.qtd; i++)
+        {
+            if (mpr_selectors.estimativa[i] == source)
+            {
+                selectedAsMprBySource = true;
+                break;
+            }
+        }
+
+        if (originator != id && selectedAsMprBySource)
+        {
+            Message forwardedMessage = processedMessage;
+            forwardedMessage.payload.tcPayload.source = id;
+            forwardedMessage.sendTime = internalTimer;
+
+            Node *broadcastList[MAX_NODES];
+            size_t broadcastCount = 0;
+            nosRealmenteAoAlcance(broadcastList, broadcastCount, sim);
+
+            std::cout << "No " << id << " retransmitiu a TC do originador "
+                      << originator << "\n";
+            for (size_t i = 0; i < broadcastCount; i++)
+            {
+                Link link = sim.getLink(id, broadcastList[i]->getId());
+                broadcastList[i]->receiveMessage(forwardedMessage, link, sim);
+            }
+        }
     }
     
 }
@@ -363,6 +464,15 @@ void Node::networkStep(double deltaTime, Simulation &sim) {
         for (size_t i = 0; i < vizinhos_count; i++)
         {
             helloMessage.payload.helloPayload.vizinhos[i].id = vizinhos[i]->id;
+            helloMessage.payload.helloPayload.vizinhos[i].eh_mpr = false;
+            for (size_t j = 0; j < meus_mprs.qtd; j++)
+            {
+                if (meus_mprs.estimativa[j] == vizinhos[i]->id)
+                {
+                    helloMessage.payload.helloPayload.vizinhos[i].eh_mpr = true;
+                    break;
+                }
+            }
         }
         helloMessage.payload.helloPayload.qtd_vizinhos = vizinhos_count;
         
@@ -379,50 +489,80 @@ void Node::networkStep(double deltaTime, Simulation &sim) {
         last_send_hello_time = 0;
     }
 
-    tempo_printar_vizinhos += deltaTime;
-    if (tempo_printar_vizinhos > 1.0) // A cada 5 segundos
+    last_send_tc_time += deltaTime;
+    if (last_send_tc_time > 5.0 && mpr_selectors.qtd > 0) // Envia tc a cada 5 segundos
     {
-        std::cout << "No " << id << " tem " << hop_1_control.qtd << " vizinhos: ";
-        for (size_t i = 0; i < hop_1_control.qtd; i++)
+        // Enviar mensagem tc para todos os vizinhos
+        Message tcMessage;
+        gerarTCMessage(tcMessage, sim);
+
+        Node *broadcast_list[MAX_NODES];
+        size_t broadcast_count = 0;
+        this->nosRealmenteAoAlcance(broadcast_list, broadcast_count, sim);
+        for (size_t i = 0; i < broadcast_count; i++)
         {
-            std::cout << hop_1_control.estimativa[i] << " ";
+            std::cout << "No " << id << " enviou TC para o no " << broadcast_list[i]->id << "\n";
+            Link link = sim.getLink(id, broadcast_list[i]->id);
+            broadcast_list[i]->receiveMessage(tcMessage, link, sim);
         }
-        std::cout << "\n";
-        std::cout << "No " << id << " tem " << hop_2_control.qtd << " vizinhos 2 hop: ";
-        for (size_t i = 0; i < hop_2_control.qtd; i++)
-        {
-            std::cout << hop_2_control.estimativa[i].nodeId << " (via ";
-            for (size_t j = 0; j < hop_2_control.estimativa[i].associationsCount; j++)
-            {
-                std::cout << hop_2_control.estimativa[i].associations[j].oneHopNeighbor;
-                if (j + 1 < hop_2_control.estimativa[i].associationsCount)
-                {
-                    std::cout << ",";
-                }
-            }
-            std::cout << ") ";
-        }
-        std::cout << "\nNo " << id << " tem " << meus_mprs.qtd << " MPRs: ";
-        for (size_t i = 0; i < meus_mprs.qtd; i++)
-        {
-            std::cout << meus_mprs.estimativa[i] << " ";
-        }
-        std::cout << "\nNo " << id << " foi escolhido como MPR por " << mpr_selectors.qtd << " nos: ";
-        for (size_t i = 0; i < mpr_selectors.qtd; i++)
-        {
-            std::cout << mpr_selectors.estimativa[i] << " ";
-        }
-        std::cout << "\n";
-        tempo_printar_vizinhos = 0;
+        
+        last_send_tc_time = 0;
     }
+
     internalTimer +=deltaTime;
+}
+
+void Node::printNodeData(const Simulation & sim){
+
+    std::cout << "No " << id << " tem " << hop_1_control.qtd << " vizinhos: ";
+    for (size_t i = 0; i < hop_1_control.qtd; i++)
+    {
+        std::cout << hop_1_control.estimativa[i] << " ";
+    }
+    std::cout << "\n";
+    std::cout << "No " << id << " tem " << hop_2_control.qtd << " vizinhos 2 hop: ";
+    for (size_t i = 0; i < hop_2_control.qtd; i++)
+    {
+        std::cout << hop_2_control.estimativa[i].nodeId << " (via ";
+        for (size_t j = 0; j < hop_2_control.estimativa[i].associationsCount; j++)
+        {
+            std::cout << hop_2_control.estimativa[i].associations[j].oneHopNeighbor;
+            if (j + 1 < hop_2_control.estimativa[i].associationsCount)
+            {
+                std::cout << ",";
+            }
+        }
+        std::cout << ") ";
+    }
+    std::cout << "\nNo " << id << " tem " << meus_mprs.qtd << " MPRs: ";
+    for (size_t i = 0; i < meus_mprs.qtd; i++)
+    {
+        std::cout << meus_mprs.estimativa[i] << " ";
+    }
+    std::cout << "\nNo " << id << " foi escolhido como MPR por " << mpr_selectors.qtd << " nos: ";
+    for (size_t i = 0; i < mpr_selectors.qtd; i++)
+    {
+        std::cout << mpr_selectors.estimativa[i] << " ";
+    }
+    std::cout << "\nNo " << id << " sabe da topologia de " << topologyCount << " nos:\n ";
+    for (size_t i = 0; i < topologyCount; i++)
+    {
+        std::cout << " * No: " << topology[i].originator << " tem "<< topology[i].advertisedNeighborsCount << " MPRs: ";
+        for (size_t j = 0; j < topology[i].advertisedNeighborsCount; j++)
+        {
+            std::cout << " " << topology[i].advertisedNeighbors[j] << " ";
+        }
+        std::cout << "\n";
+    }
+    std::cout << "\n";
+    
 }
 
 void Node::mechanicalStep(double deltaTime) {
     // Atualizar a posição do no com base na velocidade e no tempo delta
     move(deltaTime);
-    tempo_printar_vizinhos += deltaTime;
     last_send_hello_time += deltaTime;
+    last_send_tc_time += deltaTime;
     internalTimer +=deltaTime;
     for (size_t i = 0; i < hop_1_control.qtd; i++)
     {
@@ -637,4 +777,23 @@ void Node::atualizarListaMeusMPRs(const HelloPayload &hello , const Simulation &
     //     // Nada a fazer
     // }
     
+}
+
+void Node::gerarTCMessage(Message &m, const Simulation & sim){
+    m.type = TC_MESSAGE;
+
+    auto &tc = m.payload.tcPayload;
+
+    tc.originator = id;
+    tc.source = id;
+
+    tc.advertisedNeighborsCount = mpr_selectors.qtd;
+
+    for (int i = 0; i < mpr_selectors.qtd; i++) {
+        tc.advertisedNeighbors[i] = mpr_selectors.estimativa[i];
+    }
+
+    m.sendTime = internalTimer; 
+    tc_sequence++;
+    m.dedup_id = id * 100000 + tc_sequence;
 }

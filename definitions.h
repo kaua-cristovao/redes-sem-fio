@@ -49,7 +49,8 @@ typedef union {
 struct Message {
     MessageTypes type;
     MessagePayload payload;   
-    double sendTime; 
+    double sendTime;
+    int dedup_id; 
 };
 
 struct NodeControl{
@@ -74,6 +75,12 @@ struct Hop2Control {
     size_t qtd;
 };
 
+struct TopologyEntry {
+    int originator;
+    int advertisedNeighbors[MAX_NODES];
+    size_t advertisedNeighborsCount;
+};
+
 class Simulation;
 
 class Node {
@@ -84,12 +91,18 @@ private:
     Hop2Control hop_2_control;
     NodeControl meus_mprs;
     NodeControl mpr_selectors;
+    TopologyEntry topology[MAX_NODES];
+    size_t topologyCount;
+    int lastTcDedup[MAX_NODES];
+    bool hasTcDedup[MAX_NODES];
     double last_send_hello_time;
+    double last_send_tc_time;
+    int tc_sequence;
     int qtd_mensagens_na_fila;
     int id;
     Point position;
     Point velocity;
-    double tempo_printar_vizinhos = 0;
+    // double tempo_printar_vizinhos = 0;
     double internalTimer;
 public:
     int getId() const { return id; }
@@ -105,6 +118,8 @@ public:
     void mechanicalStep(double deltaTime); // Atualizar a posição dos nós
     void escolherMPRs(const Simulation &sim);
     void atualizarListaMeusMPRs(const HelloPayload &payload, const Simulation & sim);
+    void gerarTCMessage(Message &m, const Simulation & sim);
+    void printNodeData(const Simulation & sim);
 };
 
 class Simulation {
