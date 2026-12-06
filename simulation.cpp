@@ -69,13 +69,9 @@ void Simulation::mechanicalStep(double deltaTime){
     }
 }
 void Simulation::run(double duration){
-    size_t frameIndex = 0;
+    beginGraphSvgAnimation();
     double simulationTime = 0;
-    if (!generateGraphSvg(*this, frameIndex, simulationTime)) {
-        std::cerr << "Falha ao gerar o SVG do quadro " << frameIndex << ".\n";
-        return;
-    }
-    frameIndex++;
+    captureGraphSvgFrame(*this, simulationTime);
 
     while (duration > 0) {
         std::cout << "\n\nTempo restante da simulacao: " << duration << " segundos\n\n\n";
@@ -92,11 +88,7 @@ void Simulation::run(double duration){
             mechanicalStep(step_duration);
             duration -= step_duration;
             simulationTime += step_duration;
-            if (!generateGraphSvg(*this, frameIndex, simulationTime)) {
-                std::cerr << "Falha ao gerar o SVG do quadro " << frameIndex << ".\n";
-                return;
-            }
-            frameIndex++;
+            captureGraphSvgFrame(*this, simulationTime);
         }
 
         for (size_t i = 0; i < soft_max_nodes; i++)
@@ -107,6 +99,11 @@ void Simulation::run(double duration){
         // std::this_thread::sleep_for(std::chrono::seconds(1)); // Pequena pausa para evitar uso excessivo da CPU
         // std::cout << "Pressione ENTER para continuar...";
         // std::cin.get();
+    }
+    if (!saveGraphSvgAnimation()) {
+        std::cerr << "Falha ao gravar o SVG animado em svgs/grafo_rede_animado.svg.\n";
+    } else {
+        std::cout << "SVG animado salvo em svgs/grafo_rede_animado.svg.\n";
     }
 }
 // void Simulation::getSimulationSeed(int &seed) const;
