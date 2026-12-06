@@ -160,6 +160,8 @@ public:
     Link getLink(int origin, int destination) const;
 };
 
+bool generateGraphSvg(const Simulation &sim, size_t frameIndex, double simulationTime);
+
 void loadNodeFile(const char* filename, Node *node_list, int &soft_max_nodes);
 
 #endif

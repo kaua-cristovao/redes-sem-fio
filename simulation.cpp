@@ -69,6 +69,14 @@ void Simulation::mechanicalStep(double deltaTime){
     }
 }
 void Simulation::run(double duration){
+    size_t frameIndex = 0;
+    double simulationTime = 0;
+    if (!generateGraphSvg(*this, frameIndex, simulationTime)) {
+        std::cerr << "Falha ao gerar o SVG do quadro " << frameIndex << ".\n";
+        return;
+    }
+    frameIndex++;
+
     while (duration > 0) {
         std::cout << "\n\nTempo restante da simulacao: " << duration << " segundos\n\n\n";
         for (size_t i = 0; i < NETWORK_STEPS; i++)
@@ -76,12 +84,19 @@ void Simulation::run(double duration){
             double step_duration = std::min(duration, NETWORK_STEP_INTERVAL);
             networkStep(step_duration);
             duration -= step_duration;
+            simulationTime += step_duration;
         }
 
         if (duration > 0) {
             double step_duration = std::min(duration, MECHANICAL_STEP_INTERVAL);
             mechanicalStep(step_duration);
             duration -= step_duration;
+            simulationTime += step_duration;
+            if (!generateGraphSvg(*this, frameIndex, simulationTime)) {
+                std::cerr << "Falha ao gerar o SVG do quadro " << frameIndex << ".\n";
+                return;
+            }
+            frameIndex++;
         }
 
         for (size_t i = 0; i < soft_max_nodes; i++)
