@@ -1,7 +1,7 @@
 #ifndef DEFINITIONS_H
 #define DEFINITIONS_H
 
-#define MAX_NODES 30
+#define MAX_NODES 15
 #define MESSAGE_QUEUE_SIZE 15
 #define MECHANICAL_STEP_INTERVAL 0.5 // Intervalo de tempo para o passo mecânico (em segundos)
 #define NETWORK_STEP_INTERVAL 0.001 // Intervalo de tempo para o passo de rede (em segundos)
@@ -28,6 +28,7 @@ enum MessageTypes {
 struct Vizinho{
     int id;
     bool eh_mpr;
+    Link link;
 };
 
 typedef struct {
@@ -43,6 +44,7 @@ typedef union {
         int source;
         int advertisedNeighbors[MAX_NODES];
         size_t advertisedNeighborsCount;
+        Link links[MAX_NODES];
     } tcPayload;
 } MessagePayload;
 
@@ -54,13 +56,13 @@ struct Message {
 };
 
 struct NodeControl{
-    int estimativa[MAX_NODES];
+    Link estimativa[MAX_NODES];
     int qtd;
     double last_hello_time[MAX_NODES];
 };
 
 struct Hop2Association {
-    int oneHopNeighbor;
+    Link oneHopNeighbor;
     double last_hello_time;
 };
 
@@ -79,12 +81,14 @@ struct TopologyEntry {
     int originator;
     int advertisedNeighbors[MAX_NODES];
     size_t advertisedNeighborsCount;
+    Link links[MAX_NODES];
 };
 
 struct RouteEntry {
     int destination;
     int nextHop;
     int hopCount;
+    double qualidade;
 };
 
 struct RoutingTable {

@@ -12,7 +12,11 @@ void setLink(Node &node1, Node &node2, Link &link) {
     if (std::sqrt(std::pow(node1.getPosition().x - node2.getPosition().x, 2) + std::pow(node1.getPosition().y - node2.getPosition().y, 2)) <= node1.getAlcance())
     {
         link.packetLoss = 0.0;
-        link.bandwidth = 1.0;
+        link.bandwidth = node2.getId() + node1.getId() + 1;
+        if (node1.getId() == 9 || node2.getId() == 9)
+        {
+            link.bandwidth = 3;
+        }
     }
     else
     {

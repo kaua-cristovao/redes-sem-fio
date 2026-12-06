@@ -367,7 +367,7 @@
 
 int main(int argc, char* argv[]) {
     std::cout << "Simulacao de rede sem fio com OLSR\n";
-    Simulation sim(15,"", 42);
+    Simulation sim(10,"", 42);
     sim.run(30.0);
     return 0;
 }
