@@ -15,6 +15,7 @@ Node::Node(int id, Point position, Point velocity, double alcance) {
     memset(&this->lastTcDedup,0, sizeof(this->lastTcDedup));
     memset(&this->hasTcDedup,0, sizeof(this->hasTcDedup));
     this->topologyCount = 0;
+    memset(&this->routingTable,0, sizeof(this->routingTable));
     this->qtd_mensagens_na_fila = 0;
     this->last_send_hello_time = 0;
     this->last_send_tc_time = 0;
@@ -448,6 +449,7 @@ void Node::networkStep(double deltaTime, Simulation &sim) {
     }
 
     escolherMPRs(sim);
+    gerarTabelaRoteamento(sim);
 
     last_send_hello_time += deltaTime;
     if (last_send_hello_time > 3.0) // Envia hello a cada 3 segundos
@@ -512,6 +514,89 @@ void Node::networkStep(double deltaTime, Simulation &sim) {
     internalTimer +=deltaTime;
 }
 
+void Node::gerarTabelaRoteamento(const Simulation &sim)
+{
+    memset(&routingTable,0,sizeof(routingTable));
+
+    int pulos = 1;
+    bool adicao = false;
+    do
+    {
+        adicao = false;
+        if (pulos == 1)
+        {
+            for (size_t i = 0; i < hop_1_control.qtd; i++)
+            {
+                routingTable.routes[routingTable.routeCount].destination = hop_1_control.estimativa[i];
+                routingTable.routes[routingTable.routeCount].nextHop = hop_1_control.estimativa[i];
+                routingTable.routes[routingTable.routeCount].hopCount = 1;
+                routingTable.routeCount++;
+                adicao = true;
+            }
+        }
+        else if (pulos == 2)
+        {
+            for (size_t i = 0; i < hop_2_control.qtd; i++)
+            {
+                if (hop_2_control.estimativa[i].associationsCount > 0)
+                {
+                    routingTable.routes[routingTable.routeCount].destination = hop_2_control.estimativa[i].nodeId;
+                    routingTable.routes[routingTable.routeCount].nextHop = hop_2_control.estimativa[i].associations[0].oneHopNeighbor;
+                    routingTable.routes[routingTable.routeCount].hopCount = 2;
+                    routingTable.routeCount++;
+                    adicao = true;
+                }
+            }
+        }
+        else
+        {
+            // std::cout << " calculo do roteamento do no " << id << "\n";
+            for (size_t i = 0; i < topologyCount; i++)
+            {
+                int originator = topology[i].originator;
+                for (size_t j = 0; j < topology[i].advertisedNeighborsCount; j++)
+                {
+                    int neighborId = topology[i].advertisedNeighbors[j];
+                    if (neighborId == id)
+                    {
+                        continue;
+                    }
+                    
+                    bool tenho_rota_destino = false;
+                    bool tenho_rota_origem = false;
+                    size_t k_rota_origem = 0;
+                    // std::cout << "procurando rota para " << neighborId <<" com originator "<< originator << "\n";
+                    for (size_t k = 0; k < routingTable.routeCount; k++)
+                    {
+                        if (routingTable.routes[k].destination == neighborId)
+                        {
+                            tenho_rota_destino = true;
+                            break;
+                        }
+                        if (routingTable.routes[k].destination == originator && routingTable.routes[k].hopCount == pulos - 1)
+                        {
+                            tenho_rota_origem = true;
+                            k_rota_origem = k;
+                            // std::cout << "a rota de indice " << k_rota_origem <<" leva ate "<< originator << " com hopcount " << pulos << "\n";
+                        }
+                    }
+                    if (!tenho_rota_destino && tenho_rota_origem)
+                    {
+                        // std::cout << "adicionando rota\n";
+                        routingTable.routes[routingTable.routeCount].destination = neighborId;
+                        routingTable.routes[routingTable.routeCount].nextHop = routingTable.routes[k_rota_origem].nextHop;
+                        routingTable.routes[routingTable.routeCount].hopCount = pulos;
+                        routingTable.routeCount++;
+                        adicao = true;
+                    }
+                }
+            }
+        }
+        pulos++;
+    } while (adicao);
+    
+}
+
 void Node::printNodeData(const Simulation & sim){
 
     std::cout << "No " << id << " tem " << hop_1_control.qtd << " vizinhos: ";
@@ -553,6 +638,13 @@ void Node::printNodeData(const Simulation & sim){
             std::cout << " " << topology[i].advertisedNeighbors[j] << " ";
         }
         std::cout << "\n";
+    }
+    std::cout << "\nNo " << id << " tabela de roteamento:\n";
+    std::cout << "Destino | Proximo salto | Saltos |\n";
+    for (size_t i = 0; i < routingTable.routeCount; i++)
+    {
+        const RouteEntry &route = routingTable.routes[i];
+        std::cout << "  " << route.destination << " | "  << route.nextHop << " | " << route.hopCount << "\n";
     }
     std::cout << "\n";
     

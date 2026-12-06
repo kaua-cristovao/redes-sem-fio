@@ -81,6 +81,17 @@ struct TopologyEntry {
     size_t advertisedNeighborsCount;
 };
 
+struct RouteEntry {
+    int destination;
+    int nextHop;
+    int hopCount;
+};
+
+struct RoutingTable {
+    RouteEntry routes[MAX_NODES];
+    size_t routeCount;
+};
+
 class Simulation;
 
 class Node {
@@ -93,6 +104,7 @@ private:
     NodeControl mpr_selectors;
     TopologyEntry topology[MAX_NODES];
     size_t topologyCount;
+    RoutingTable routingTable;
     int lastTcDedup[MAX_NODES];
     bool hasTcDedup[MAX_NODES];
     double last_send_hello_time;
@@ -120,6 +132,7 @@ public:
     void atualizarListaMeusMPRs(const HelloPayload &payload, const Simulation & sim);
     void gerarTCMessage(Message &m, const Simulation & sim);
     void printNodeData(const Simulation & sim);
+    void gerarTabelaRoteamento(const Simulation &sim);
 };
 
 class Simulation {
